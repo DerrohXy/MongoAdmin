@@ -98,6 +98,7 @@ document.addEventListener("submit", function (e) {
 
 export function page(ctx: Ctx, title: string, body: C): string {
     const u = ctx.user;
+
     return Document({
         title: `${title} · Mongo Admin`,
         head: [<link rel="stylesheet" href={BS_CSS} />, EmbeddedCSS(css)],
@@ -336,6 +337,7 @@ export interface ConnRow {
 
 export const ConnectionsPage = (p: { ctx: Ctx; rows: ConnRow[] }) => {
     const u = p.ctx.user!;
+
     return (
         <>
             <div className="d-flex justify-content-between mb-3">
@@ -532,6 +534,7 @@ export const UserEditPage = (p: {
 }) => {
     const self = p.u.id === p.ctx.user!.id;
     const act = `/admin/users/${p.u.id}`;
+
     return (
         <>
             <h4 className="mb-3">
@@ -734,6 +737,7 @@ export const DatabasePage = (p: {
     colls: CollRow[];
 }) => {
     const base = `/c/${p.cid}/d/${enc(p.db)}`;
+
     return (
         <>
             <Crumbs {...p} />
@@ -810,8 +814,11 @@ export const DatabasePage = (p: {
 
 const show = (v: any): string => {
     if (v === undefined) return "";
+
     if (typeof v === "string") return v;
+
     const s = EJSON.stringify(v, { relaxed: true });
+
     return s;
 };
 
@@ -857,6 +864,7 @@ export function CollectionPage(p: CollProps) {
                 }).map(([k, v]) => [k, String(v)]),
             ),
         ).toString();
+
     return (
         <>
             <Crumbs {...p} />
@@ -964,11 +972,14 @@ function DocsTab(
     },
 ) {
     const keys: string[] = ["_id"];
+
     for (const d of p.docs)
         for (const k of Object.keys(d))
             if (!keys.includes(k) && keys.length < 8) keys.push(k);
+
     const pages =
         p.total !== null ? Math.max(1, Math.ceil(p.total / p.limit)) : null;
+
     return (
         <>
             <Card title="Query">
@@ -1295,6 +1306,7 @@ export const DocEditPage = (p: {
     ret: string;
 }) => {
     const base = `/c/${p.cid}/d/${enc(p.db)}/${enc(p.coll)}`;
+
     return (
         <>
             <Crumbs {...p} />

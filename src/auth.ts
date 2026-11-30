@@ -31,33 +31,40 @@ export function loadSession(req: Request, _res: Response, next: NextFunction) {
             req.sid = tok;
         }
     }
+
     next();
 }
 
 export function csrfCheck(req: Request, res: Response, next: NextFunction) {
     if (req.method !== "POST" || req.path === "/login") return next();
+
     const t = String(req.body?._csrf ?? "");
     const ok =
         req.csrf &&
         t.length === req.csrf.length &&
         crypto.timingSafeEqual(Buffer.from(t), Buffer.from(req.csrf));
+
     if (!ok)
         return void res
             .status(403)
             .send(
                 "Invalid or missing CSRF token. Go back, reload the page and try again.",
             );
+
     next();
 }
 
 export function requireAuth(req: Request, res: Response, next: NextFunction) {
     if (!req.user) return void res.redirect("/login");
+
     next();
 }
 
 export function requireAdmin(req: Request, res: Response, next: NextFunction) {
     if (!req.user) return void res.redirect("/login");
+
     if (!req.user.is_admin) return void res.status(403).send("Admins only");
+
     next();
 }
 
@@ -66,11 +73,13 @@ const fails = new Map<string, { n: number; reset: number }>();
 
 export const loginBlocked = (ip: string) => {
     const f = fails.get(ip);
+
     return !!f && f.reset > Date.now() && f.n >= 10;
 };
 
 export function loginFailed(ip: string) {
     const f = fails.get(ip);
+
     if (!f || f.reset < Date.now())
         fails.set(ip, { n: 1, reset: Date.now() + 15 * 60_000 });
     else f.n++;

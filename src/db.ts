@@ -4,27 +4,33 @@ import crypto from "node:crypto";
 if (!process.env.SECRET || process.env.SECRET.length < 16) {
     throw new Error("SECRET env var (min 16 chars) is required");
 }
+
 const KEY = crypto.scryptSync(process.env.SECRET, "mongo-admin-v1", 32);
 
 /** AES-256-GCM: base64(iv | tag | ciphertext) */
-const enc = (t: string) => {
+const encrypt = (t: string) => {
     const iv = crypto.randomBytes(12);
     const c = crypto.createCipheriv("aes-256-gcm", KEY, iv);
     const ct = Buffer.concat([c.update(t, "utf8"), c.final()]);
+
     return Buffer.concat([iv, c.getAuthTag(), ct]).toString("base64");
 };
-const dec = (s: string) => {
+
+const decrypt = (s: string) => {
     const b = Buffer.from(s, "base64");
     const d = crypto.createDecipheriv("aes-256-gcm", KEY, b.subarray(0, 12));
     d.setAuthTag(b.subarray(12, 28));
+
     return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString(
         "utf8",
     );
 };
 
-export const db = new Database(process.env.SQLITE_PATH ?? "data.sqlite");
+export const db = new Database(process.env.SQLITE_PATH ?? "/data/data.sqlite");
+
 db.pragma("journal_mode = WAL");
 db.pragma("foreign_keys = ON");
+
 db.exec(`
 CREATE TABLE IF NOT EXISTS users(
   id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -47,9 +53,9 @@ CREATE TABLE IF NOT EXISTS sessions(
   csrf TEXT NOT NULL, expires INTEGER NOT NULL);
 `);
 
-// ---------- passwords ----------
 const hashPassword = (pw: string) => {
     const salt = crypto.randomBytes(16);
+
     return (
         salt.toString("hex") +
         ":" +
@@ -57,15 +63,15 @@ const hashPassword = (pw: string) => {
     );
 };
 
-const checkPassword = (pw: string, stored: string) => {
+const checkPassword = (password: string, stored: string) => {
     const [s, h] = stored.split(":");
-    const x = crypto.scryptSync(pw, Buffer.from(s, "hex"), 64);
+    const x = crypto.scryptSync(password, Buffer.from(s, "hex"), 64);
+
     return crypto.timingSafeEqual(x, Buffer.from(h, "hex"));
 };
 
 const DUMMY = hashPassword("dummy-password");
 
-// ---------- users ----------
 export interface User {
     id: number;
     username: string;
@@ -99,6 +105,7 @@ export function authenticate(username: string, password: string): User | null {
         .prepare("SELECT id,password_hash FROM users WHERE username=?")
         .get(username) as any;
     const ok = checkPassword(password, r?.password_hash ?? DUMMY);
+
     return r && ok ? getUser(r.id)! : null;
 }
 
@@ -106,6 +113,7 @@ export function checkUserPassword(id: number, pw: string) {
     const r = db
         .prepare("SELECT password_hash FROM users WHERE id=?")
         .get(id) as any;
+
     return !!r && checkPassword(pw, r.password_hash);
 }
 
@@ -120,8 +128,10 @@ export function createUser(
         throw new Error(
             "Username must be 3-64 characters: letters, digits, . _ - @",
         );
+
     if (password.length < 8)
         throw new Error("Password must be at least 8 characters");
+
     try {
         return Number(
             db
@@ -134,6 +144,7 @@ export function createUser(
     } catch (e: any) {
         if (String(e.code).startsWith("SQLITE_CONSTRAINT"))
             throw new Error("That username is already taken");
+
         throw e;
     }
 }
@@ -163,6 +174,7 @@ const adminCount = () =>
 export function setAdmin(id: number, isAdmin: boolean) {
     if (!isAdmin && getUser(id)?.is_admin && adminCount() <= 1)
         throw new Error("Can't remove the last admin");
+
     db.prepare("UPDATE users SET is_admin=? WHERE id=?").run(
         isAdmin ? 1 : 0,
         id,
@@ -172,6 +184,7 @@ export function setAdmin(id: number, isAdmin: boolean) {
 export function deleteUser(id: number) {
     if (getUser(id)?.is_admin && adminCount() <= 1)
         throw new Error("Can't delete the last admin");
+
     db.prepare("DELETE FROM users WHERE id=?").run(id);
 }
 
@@ -182,29 +195,33 @@ export function setPerms(
     del: boolean,
 ) {
     db.prepare(
-        `INSERT INTO connection_perms(user_id,can_add,can_edit,can_delete) VALUES(?,?,?,?)
-    ON CONFLICT(user_id) DO UPDATE SET can_add=excluded.can_add,can_edit=excluded.can_edit,can_delete=excluded.can_delete`,
+        `INSERT INTO connection_perms(user_id,can_add,can_edit,can_delete) VALUES(?,?,?,?) ` +
+            `ON CONFLICT(user_id) DO UPDATE SET can_add=excluded.can_add,` +
+            `can_edit=excluded.can_edit,can_delete=excluded.can_delete`,
     ).run(id, +add, +edit, +del);
 }
 
 export function ensureRootUser() {
     const name = process.env.ROOT_USERNAME,
         pw = process.env.ROOT_PASSWORD;
+
     if (!name || !pw) {
         if (!adminCount())
             throw new Error(
                 "No admin exists: set ROOT_USERNAME and ROOT_PASSWORD",
             );
+
         return;
     }
+
     const r = db
         .prepare("SELECT id FROM users WHERE username=?")
         .get(name) as any;
+
     if (!r) createUser(name, pw, true);
     else db.prepare("UPDATE users SET is_admin=1 WHERE id=?").run(r.id);
 }
 
-// ---------- sessions ----------
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
 
 const SESSION_MS = 12 * 3600_000;
@@ -218,6 +235,7 @@ export function createSession(userId: number) {
         crypto.randomBytes(24).toString("hex"),
         Date.now() + SESSION_MS,
     );
+
     return { token, maxAge: SESSION_MS };
 }
 
@@ -239,7 +257,6 @@ export const deleteOtherSessions = (userId: number, keep: string) =>
         .prepare("DELETE FROM sessions WHERE user_id=? AND token_hash<>?")
         .run(userId, sha(keep));
 
-// ---------- connections ----------
 export interface Conn {
     id: number;
     name: string;
@@ -251,7 +268,7 @@ const toConn = (r: any): Conn | undefined =>
     r && {
         id: r.id,
         name: r.name,
-        uri: dec(r.uri_enc),
+        uri: decrypt(r.uri_enc),
         created_by: r.created_by,
     };
 
@@ -286,7 +303,7 @@ export function createConnection(name: string, uri: string, userId: number) {
                 .prepare(
                     "INSERT INTO connections(name,uri_enc,created_by) VALUES(?,?,?)",
                 )
-                .run(name.trim(), enc(uri), userId).lastInsertRowid,
+                .run(name.trim(), encrypt(uri), userId).lastInsertRowid,
         );
         db.prepare(
             "INSERT OR IGNORE INTO connection_access VALUES(?,?,'*')",
@@ -305,7 +322,7 @@ export function updateConnection(id: number, name: string, uri: string | null) {
     try {
         db.prepare("UPDATE connections SET name=?,uri_enc=? WHERE id=?").run(
             name.trim(),
-            enc(newUri),
+            encrypt(newUri),
             id,
         );
     } catch (e) {
@@ -316,7 +333,6 @@ export function updateConnection(id: number, name: string, uri: string | null) {
 export const deleteConnection = (id: number) =>
     void db.prepare("DELETE FROM connections WHERE id=?").run(id);
 
-// ---------- access ----------
 export interface Grant {
     connection_id: number;
     name: string;
@@ -346,6 +362,7 @@ export const revoke = (u: number, c: number, d: string) =>
 
 export function canAccessDb(user: User, connId: number, dbName: string) {
     if (user.is_admin) return true;
+
     return !!db
         .prepare(
             "SELECT 1 FROM connection_access WHERE user_id=? AND connection_id=? AND db_name IN (?, '*')",

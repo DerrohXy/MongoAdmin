@@ -30,6 +30,7 @@ import { SendHTML } from "swiftssr";
 D.ensureRootUser();
 
 const app = express();
+
 app.disable("x-powered-by");
 app.set("trust proxy", process.env.TRUST_PROXY === "true");
 app.use((_req, res, next) => {
@@ -46,18 +47,23 @@ app.use(csrfCheck);
 
 // ---------- helpers ----------
 const P = (req: Request) => req.params as Record<string, string>;
+
 const s = (v: unknown) => (typeof v === "string" ? v : "");
+
 const body = (req: Request) => (req.body ?? {}) as Record<string, string>;
+
 const ctxOf = (req: Request): V.Ctx => ({
     user: req.user,
     csrf: req.csrf,
     ok: s(req.query.ok) || undefined,
     err: s(req.query.err) || undefined,
 });
+
 const errMsg = (e: any) =>
     e instanceof UserError || e?.message
         ? String(e.message)
         : "Unexpected error";
+
 const send = (
     req: Request,
     res: Response,
@@ -101,6 +107,7 @@ app.get("/login", (req, res) =>
 
 app.post("/login", (req, res) => {
     const ip = req.ip ?? "?";
+
     if (loginBlocked(ip))
         return flash(
             res,
@@ -108,13 +115,17 @@ app.post("/login", (req, res) => {
             "err",
             "Too many attempts. Try again later.",
         );
+
     const user = D.authenticate(s(body(req).username), s(body(req).password));
+
     if (!user) {
         loginFailed(ip);
         return flash(res, "/login", "err", "Invalid username or password");
     }
+
     loginOk(ip);
     const { token, maxAge } = D.createSession(user.id);
+
     res.cookie("sid", token, {
         httpOnly: true,
         sameSite: "lax",
@@ -122,11 +133,13 @@ app.post("/login", (req, res) => {
         maxAge,
         path: "/",
     });
+
     res.redirect("/");
 });
 
 app.post("/logout", (req, res) => {
     if (req.sid) D.deleteSession(req.sid);
+
     res.clearCookie("sid", { path: "/" });
     res.redirect("/login");
 });
@@ -143,16 +156,21 @@ app.post(
         (req) => {
             const b = body(req),
                 u = req.user!;
+
             if (!D.checkUserPassword(u.id, s(b.current_password)))
                 throw new Error("Current password is incorrect");
+
             if (b.username && b.username !== u.username)
                 D.setUsername(u.id, b.username.trim());
+
             if (b.new_password) {
                 if (b.new_password !== b.confirm)
                     throw new Error("New passwords don't match");
+
                 D.setPassword(u.id, b.new_password);
                 D.deleteOtherSessions(u.id, req.sid!);
             }
+
             return "Account updated";
         },
     ),
@@ -189,6 +207,7 @@ app.post(
         (req) => {
             const b = body(req);
             D.createUser(s(b.username).trim(), s(b.password), !!b.is_admin);
+
             return "User created";
         },
     ),
@@ -196,6 +215,7 @@ app.post(
 
 app.get("/admin/users/:id", requireAdmin, (req, res) => {
     const u = D.getUser(Number(P(req).id));
+
     if (!u)
         return send(
             req,
@@ -225,10 +245,15 @@ app.post(
     act(userUrl, (req) => {
         const id = Number(P(req).id),
             b = body(req);
+
         if (!D.getUser(id)) throw new Error("User not found");
+
         if (id !== req.user!.id) D.setAdmin(id, !!b.is_admin);
+
         D.setPerms(id, !!b.can_add, !!b.can_edit, !!b.can_delete);
+
         if (b.new_password) D.setPassword(id, b.new_password);
+
         return "Saved";
     }),
 );
@@ -238,9 +263,12 @@ app.post(
     requireAdmin,
     act(userUrl, (req) => {
         const b = body(req);
+
         if (!D.getConnection(Number(b.connection_id)))
             throw new Error("Connection not found");
+
         D.grant(Number(P(req).id), Number(b.connection_id), s(b.db_name));
+
         return "Access granted";
     }),
 );
@@ -254,6 +282,7 @@ app.post(
             Number(body(req).connection_id),
             s(body(req).db_name),
         );
+
         return "Access revoked";
     }),
 );
@@ -265,9 +294,12 @@ app.post(
         () => "/admin/users",
         (req) => {
             const id = Number(P(req).id);
+
             if (id === req.user!.id)
                 throw new Error("You can't delete yourself");
+
             D.deleteUser(id);
+
             return "User deleted";
         },
     ),
@@ -283,12 +315,15 @@ const need =
 
 app.get("/connections", requireAuth, (req, res) => {
     const u = req.user!;
+
     const open = new Set(
         u.is_admin
             ? D.listConnections().map((c) => c.id)
             : D.grantsFor(u.id).map((g) => g.connection_id),
     );
+
     const manage = u.perms.add || u.perms.edit || u.perms.del;
+
     const rows = D.listConnections()
         .filter((c) => manage || open.has(c.id))
         .map((c) => ({
@@ -297,6 +332,7 @@ app.get("/connections", requireAuth, (req, res) => {
             masked: D.maskUri(c.uri),
             canOpen: open.has(c.id),
         }));
+
     send(
         req,
         res,
@@ -316,6 +352,7 @@ app.post("/connections", requireAuth, need("add"), async (req, res) => {
             s(body(req).uri).trim(),
             req.user!.id,
         );
+
         flash(res, "/connections", "ok", await testMsg(id, "Connection added"));
     } catch (e) {
         flash(res, "/connections/new", "err", errMsg(e));
@@ -353,7 +390,9 @@ app.post("/connections/:id", requireAuth, need("edit"), async (req, res) => {
             s(body(req).name),
             s(body(req).uri).trim() || null,
         );
+
         await dropClient(id);
+
         flash(
             res,
             "/connections",
@@ -373,8 +412,10 @@ app.post(
         () => "/connections",
         async (req) => {
             const id = Number(P(req).id);
+
             D.deleteConnection(id);
             await dropClient(id);
+
             return "Connection deleted";
         },
     ),
@@ -383,6 +424,7 @@ app.post(
 async function testMsg(id: number, saved: string) {
     try {
         await ping(id);
+
         return `${saved}; connection test OK`;
     } catch (e: any) {
         return `${saved}, but the connection test failed: ${e.message}`;
@@ -398,6 +440,7 @@ app.use(
     (req, res, next) => {
         const cid = Number(P(req).cid),
             conn = D.getConnection(cid);
+
         if (!conn || !D.canAccessDb(req.user!, cid, P(req).db)) {
             return send(
                 req,
@@ -411,6 +454,7 @@ app.use(
             );
         }
         res.locals.conn = conn;
+
         next();
     },
     explorer,
@@ -440,6 +484,7 @@ const PROJECT = { maxTimeMS: 8000 };
 explorer.get("/", async (req, res) => {
     const d = await dbOf(req);
     const list = await d.listCollections({}, { nameOnly: false }).toArray();
+
     const colls = await Promise.all(
         list
             .sort((a, b) => a.name.localeCompare(b.name))
@@ -455,6 +500,7 @@ explorer.get("/", async (req, res) => {
                               .catch(() => null),
             })),
     );
+
     send(
         req,
         res,
@@ -473,9 +519,12 @@ explorer.post(
     "/create",
     act(dbUrl, async (req) => {
         const name = s(body(req).coll).trim();
+
         if (!name || /^system\.|\$/.test(name))
             throw new UserError("Invalid collection name");
+
         await (await dbOf(req)).createCollection(name);
+
         return `Collection ${name} created`;
     }),
 );
@@ -484,7 +533,9 @@ explorer.post(
     "/drop",
     act(dbUrl, async (req) => {
         const name = s(body(req).coll);
+
         await (await dbOf(req)).dropCollection(name);
+
         return `Collection ${name} dropped`;
     }),
 );
@@ -494,11 +545,15 @@ explorer.get("/:coll", async (req, res) => {
         tab = ["documents", "indexes", "aggregate", "stats"].includes(s(q.tab))
             ? s(q.tab)
             : "documents";
+
     const limit = [10, 25, 50, 100].includes(Number(q.limit))
         ? Number(q.limit)
         : 25;
+
     const pg = Math.max(1, Math.floor(Number(q.page)) || 1);
+
     const col = await colOf(req);
+
     const p: V.CollProps = {
         ctx: ctxOf(req),
         cid: Number(P(req).cid),
@@ -523,11 +578,13 @@ explorer.get("/:coll", async (req, res) => {
         topField: s(q.top),
         top: [],
     };
+
     try {
         if (tab === "documents") {
             const filter = parseObject(p.filter, "Filter");
             const sort = parseObject(p.sort, "Sort");
             const projection = parseObject(p.projection, "Projection");
+
             p.total = await col
                 .countDocuments(filter, PROJECT)
                 .catch(() => null);
@@ -547,15 +604,19 @@ explorer.get("/:coll", async (req, res) => {
                 maxTimeMS: 15000,
                 allowDiskUse: true,
             });
+
             const out: unknown[] = [];
+
             for await (const d of cur) {
                 out.push(d);
                 if (out.length >= 200) break;
             }
+
             await cur.close();
             p.aggOut = EJSON.stringify(out, { relaxed: true }, 2);
         } else if (tab === "stats") {
             let st: any = {};
+
             try {
                 st =
                     (
@@ -564,6 +625,7 @@ explorer.get("/:coll", async (req, res) => {
                             .toArray()
                     )[0]?.storageStats ?? {};
             } catch {}
+
             const n =
                 st.count ?? (await col.estimatedDocumentCount().catch(() => 0));
             const kb = (v: any) =>
@@ -572,6 +634,7 @@ explorer.get("/:coll", async (req, res) => {
                     : v > 1048576
                       ? `${(v / 1048576).toFixed(1)} MB`
                       : `${(v / 1024).toFixed(1)} KB`;
+
             p.stats = [
                 ["Documents", String(n)],
                 ["Data size", kb(st.size)],
@@ -583,9 +646,11 @@ explorer.get("/:coll", async (req, res) => {
                 ["Indexes", String(st.nindexes ?? "-")],
                 ["Total index size", kb(st.totalIndexSize)],
             ];
+
             if (p.topField) {
                 if (!/^[A-Za-z0-9_.-]+$/.test(p.topField))
                     throw new UserError("Invalid field name");
+
                 p.top = await col
                     .aggregate(
                         [
@@ -605,8 +670,10 @@ explorer.get("/:coll", async (req, res) => {
         }
     } catch (e) {
         p.error = errMsg(e);
+
         if (tab === "aggregate") p.aggOut = undefined;
     }
+
     send(req, res, `${P(req).db}.${P(req).coll}`, <V.CollectionPage {...p} />);
 });
 
@@ -615,8 +682,10 @@ explorer.post(
     act(colUrl, async (req) => {
         const docs = parseDocs(s(body(req).docs));
         const col = await colOf(req);
+
         if (docs.length === 1) await col.insertOne(docs[0]);
         else await col.insertMany(docs);
+
         return `Inserted ${docs.length} document(s)`;
     }),
 );
@@ -627,6 +696,7 @@ explorer.post(
         const b = body(req),
             filter = parseObject(s(b.filter), "Filter");
         const update = parseObject(s(b.update), "Update");
+
         if (
             !Object.keys(update).length ||
             Object.keys(update).some((k) => !k.startsWith("$"))
@@ -634,11 +704,13 @@ explorer.post(
             throw new UserError(
                 'Update must use operators, e.g. {"$set": {"field": 1}}',
             );
+
         const col = await colOf(req);
         const r =
             b.mode === "one"
                 ? await col.updateOne(filter, update)
                 : await col.updateMany(filter, update);
+
         return `Matched ${r.matchedCount}, modified ${r.modifiedCount}`;
     }),
 );
@@ -649,12 +721,15 @@ explorer.post(
         const b = body(req),
             filter = parseObject(s(b.filter), "Filter"),
             col = await colOf(req);
+
         if (b.mode === "one")
             return `Deleted ${(await col.deleteOne(filter)).deletedCount} document(s)`;
+
         if (b.confirm !== "DELETE")
             throw new UserError(
                 "Type DELETE in the box to delete all matching documents",
             );
+
         return `Deleted ${(await col.deleteMany(filter)).deletedCount} document(s)`;
     }),
 );
@@ -664,7 +739,9 @@ explorer.get("/:coll/doc", async (req, res) => {
         col = await colOf(req);
     const doc = await col.findOne({ _id: parseId(idJson) });
     const ret = colUrl(req);
+
     if (!doc) return flash(res, ret, "err", "Document not found");
+
     send(
         req,
         res,
@@ -687,9 +764,13 @@ explorer.post(
     act(colUrl, async (req) => {
         const id = parseId(s(body(req).id));
         const [doc] = parseDocs(s(body(req).doc));
+
         if (doc._id === undefined) doc._id = id;
+
         const r = await (await colOf(req)).replaceOne({ _id: id }, doc);
+
         if (!r.matchedCount) throw new UserError("Document no longer exists");
+
         return "Document saved";
     }),
 );
@@ -698,6 +779,7 @@ explorer.post(
     "/:coll/doc/delete",
     act(colUrl, async (req) => {
         await (await colOf(req)).deleteOne({ _id: parseId(s(body(req).id)) });
+
         return "Document deleted";
     }),
 );
@@ -713,6 +795,7 @@ explorer.post(
             unique: !!b.unique,
             ...(b.name ? { name: b.name } : {}),
         });
+
         return `Index ${name} created`;
     }),
 );
@@ -721,6 +804,7 @@ explorer.post(
     "/:coll/index/drop",
     act(colUrl, async (req) => {
         await (await colOf(req)).dropIndex(s(body(req).name));
+
         return "Index dropped";
     }),
 );
